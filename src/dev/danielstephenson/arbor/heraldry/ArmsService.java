@@ -23,10 +23,23 @@ final class ArmsService {
 
     private final Function<UUID, DataStore> data;
     private final Supplier<MapImages> maps;
+    private final DataStore owners;
 
-    ArmsService(Function<UUID, DataStore> data, Supplier<MapImages> maps) {
+    /**
+     * @param owners map id to the player it was made for. The game saves its map counter only with the world, so after
+     *               a crash it can hand out an id again that an older player file still names; the newest owner wins here,
+     *               and the older player simply gets a new map instead of drawing on somebody else's.
+     */
+    ArmsService(Function<UUID, DataStore> data, DataStore owners, Supplier<MapImages> maps) {
         this.data = data;
+        this.owners = owners;
         this.maps = maps;
+    }
+
+    /** The player's issued map, when the world still has it and it is still theirs. */
+    private Optional<MapImage> mapOf(UUID who, ArmsStore s) {
+        return s.mapId().filter(id -> owners.get(Integer.toString(id)).filter(who.toString()::equals).isPresent())
+                .flatMap(id -> maps.get().get(id));
     }
 
     ArmsStore store(UUID who) {
@@ -49,7 +62,7 @@ final class ArmsService {
             return Result.no("the stored arms of this player cannot be read, so they are left as they are ("
                     + s.read().unreadable() + "); see the server log");
         }
-        int redrawn = redraw(s, pixels);
+        int redrawn = redraw(who, s, pixels);
         return Result.ok(redrawn > 0 ? "Arms set; the issued map was redrawn." : "Arms set.");
     }
 
@@ -60,17 +73,13 @@ final class ArmsService {
             return Result.no("the stored arms of this player cannot be read, so they are left as they are ("
                     + s.read().unreadable() + "); see the server log");
         }
-        redraw(s, new int[Painter.SIDE * Painter.SIDE]);
+        redraw(who, s, new int[Painter.SIDE * Painter.SIDE]);
         return Result.ok("Arms removed.");
     }
 
     /** Redraws the player's map if one was issued and is still ours; returns 1 if it was redrawn. */
-    private int redraw(ArmsStore s, int[] pixels) {
-        Optional<Integer> id = s.mapId();
-        if (id.isEmpty()) {
-            return 0;
-        }
-        Optional<MapImage> image = maps.get().get(id.get());
+    private int redraw(UUID who, ArmsStore s, int[] pixels) {
+        Optional<MapImage> image = mapOf(who, s);
         if (image.isEmpty()) {
             return 0;   // the world no longer has it; the next issue makes a new one
         }
@@ -88,9 +97,10 @@ final class ArmsService {
         if (state.none()) {
             return Result.no(target.name() + " has no arms yet");
         }
-        MapImage image = s.mapId().flatMap(id -> maps.get().get(id)).orElse(null);
+        MapImage image = mapOf(target.uuid(), s).orElse(null);
         if (image == null) {
             image = maps.get().create(state.pixels());
+            owners.set(Integer.toString(image.id()), target.uuid().toString());
             s.setMapId(image.id());
         } else {
             image.setPixels(state.pixels());

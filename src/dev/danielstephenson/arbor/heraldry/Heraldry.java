@@ -50,7 +50,7 @@ public final class Heraldry implements ArborMod {
         maxPixels = Math.max(256, Math.min(16_777_216, cfg.getInt("max-image-pixels", 4_194_304)));
         enforceTincture = cfg.getBoolean("enforce-rule-of-tincture", false);
         limiter = new IssueLimiter(cfg.getInt("issue-max", 3), Math.max(1, cfg.getInt("issue-window-seconds", 600)) * 1000L);
-        service = new ArmsService(ctx::playerData, () -> ctx.server().mapImages());
+        service = new ArmsService(ctx::playerData, ctx.data("maps"), () -> ctx.server().mapImages());
         try {
             Files.createDirectories(importFolder);
         } catch (IOException e) {
@@ -238,7 +238,7 @@ public final class Heraldry implements ArborMod {
         }
         // limited per issuing player; the console is not limited
         Optional<Player> issuer = s.player();
-        if (issuer.isPresent()) {
+        if (issuer.isPresent() && service.store(p.uuid()).hasArms()) { // a refused issue does not use up a turn
             long wait = limiter.tryIssue(issuer.get().uuid(), System.currentTimeMillis());
             if (wait > 0) {
                 s.reply("Maps can only be issued so often; try again in " + (wait / 1000 + 1) + " seconds.");

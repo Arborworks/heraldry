@@ -258,7 +258,8 @@ public final class HeraldryTest {
     static void service() {
         FakeMaps maps = new FakeMaps();
         Map<UUID, Mem> data = new HashMap<>();
-        ArmsService svc = new ArmsService(u -> data.computeIfAbsent(u, k -> new Mem()), () -> maps);
+        Mem owners = new Mem();
+        ArmsService svc = new ArmsService(u -> data.computeIfAbsent(u, k -> new Mem()), owners, () -> maps);
         UUID id = UUID.randomUUID();
         Player anna = player(id, "Anna");
         check(!svc.issue(anna).ok(), "no arms, no map");
@@ -282,6 +283,16 @@ public final class HeraldryTest {
         svc.setSimple(id, arms);
         maps.pictures.remove(100);
         check(svc.issue(anna).ok() && svc.store(id).mapId().equals(Optional.of(101)), "a vanished map is replaced by a new id");
+        // a crash made the game hand Anna's id to Ben as well: Anna must not draw on Ben's map
+        UUID benId = UUID.randomUUID();
+        svc.setSimple(benId, arms);
+        svc.store(benId).setMapId(101);
+        owners.set("101", benId.toString());
+        int[] bens = maps.pictures.get(101).clone();
+        svc.setSimple(id, new Arms(Division.PALE, Tincture.GULES, Tincture.OR, Charge.NONE, Tincture.OR));
+        check(java.util.Arrays.equals(bens, maps.pictures.get(101)), "a map id that went to another player is not redrawn");
+        check(svc.issue(anna).ok() && !svc.store(id).mapId().equals(Optional.of(101)), "and the first player gets a new map");
+        svc.setSimple(id, arms);
         // unreadable data is kept
         Mem bad = data.get(id);
         bad.set("arms", "weird:thing");

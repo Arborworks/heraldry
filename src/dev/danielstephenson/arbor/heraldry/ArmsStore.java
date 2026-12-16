@@ -45,6 +45,11 @@ final class ArmsStore {
         return new State(null, value, "unknown kind");
     }
 
+    /** Whether any arms are stored, readable or not. */
+    boolean hasArms() {
+        return data.get("arms").isPresent();
+    }
+
     /** Stores arms (and keeps the issued map id). Refuses (returns false) when the current value is unreadable. */
     boolean write(String encoded) {
         if (!read().readable()) {
