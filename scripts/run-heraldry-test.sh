@@ -71,8 +71,9 @@ bot HeraldBot 9 "heraldry issue"
 expect 'got reply: .*A map of the arms of HeraldBot was given' bot-HeraldBot.log "a map is issued"
 wait_for 'map of the arms of HeraldBot issued' 10
 wait_for 'HeraldBot left the game' 40
-echo "heraldry set ../x.png HeraldBot" >&3
-wait_for "import of '../x.png' refused" 20
+# a name with a slash cannot even be typed (the game parser stops it at the argument); a leading dot is refused by the name check
+echo "heraldry set ..x.png HeraldBot" >&3
+wait_for "import of '..x.png' refused" 20
 for f in text.png huge.png link.png missing.png; do
   echo "heraldry set $f HeraldBot" >&3
   wait_for "import of '$f' refused" 20
