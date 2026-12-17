@@ -7,7 +7,7 @@
 #
 # Run 1: HeraldBot joins and designs simple arms with /heraldry simple, issues a map (3 allowed, the 4th limited), the
 #   console sets arms from a PNG in the import folder (bad names, a link and a header over the size limit are refused),
-#   and the map of the world is saved (data/map_<id>.dat).
+#   and the map of the world is saved (data/minecraft/maps/<id>.dat).
 # Run 2 (same world and data): HeraldBot's arms and map id are still there; changing the arms redraws the same id.
 # Loopback only (127.0.0.1), offline mode; the server is stopped by its own PID every time. Default port 25744.
 set -euo pipefail
@@ -71,6 +71,11 @@ bot HeraldBot 9 "heraldry issue"
 expect 'got reply: .*A map of the arms of HeraldBot was given' bot-HeraldBot.log "a map is issued"
 wait_for 'map of the arms of HeraldBot issued' 10
 wait_for 'HeraldBot left the game' 40
+# the console names the player as the target, and the game's player argument only finds players who are online: keep the bot in
+python3 -I "$ARBOR_REPO/scripts/join_bot.py" "$PORT" HeraldBot 60 > bot-HeraldBot-idle.log 2>&1 &
+IDLE_BOT=$!
+for _ in $(seq 1 30); do grep -q 'spawned at' bot-HeraldBot-idle.log && break; sleep 1; done
+grep -q 'spawned at' bot-HeraldBot-idle.log || { echo 'FAIL: the idle bot did not join' >&2; exit 1; }
 # a name with a slash cannot even be typed (the game parser stops it at the argument); a leading dot is refused by the name check
 echo "heraldry set ..x.png HeraldBot" >&3
 wait_for "import of '..x.png' refused" 20
@@ -82,7 +87,8 @@ echo "heraldry set arms.png HeraldBot" >&3
 wait_for 'arms of HeraldBot set from arms.png' 20
 echo "save-all flush" >&3
 wait_for 'Saved the game' 60
-ls world/data/ | grep -q '^map_[0-9]*\.dat$' || { echo "FAIL: no map_<id>.dat saved" >&2; exit 1; }
+kill "$IDLE_BOT" 2>/dev/null || true; wait "$IDLE_BOT" 2>/dev/null || true
+ls world/data/minecraft/maps/ | grep -q '^[0-9][0-9]*\.dat$' || { echo "FAIL: no maps/<id>.dat saved (26.3 saves maps in data/minecraft/maps)" >&2; exit 1; }
 stop_server
 
 echo "---- run 2: same world, state kept; the same map id is redrawn"
@@ -102,7 +108,7 @@ for n in 1 2 3; do
 done
 bot HeraldBot 9 "heraldry issue"
 expect 'got reply: .*try again in' bot-HeraldBot.log "the fourth issue in the window is refused"
-test "$(ls world/data | grep -c '^map_[0-9]*\.dat$')" = 1 || { echo "FAIL: more than one picture map in the world" >&2; exit 1; }
+test "$(ls world/data/minecraft/maps | grep -c '^[0-9][0-9]*\.dat$')" = 1 || { echo "FAIL: more than one picture map in the world" >&2; exit 1; }
 stop_server
 trap - EXIT
 echo "proof: heraldry on a real server (see the log lines above)"
