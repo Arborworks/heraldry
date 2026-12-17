@@ -82,7 +82,17 @@ final class ArmsStore {
         });
     }
 
-    void setMapId(int id) {
+    /** Whether a {@code map} value is stored that is not a whole number (damaged): it is kept as it is, never overwritten. */
+    boolean mapDamaged() {
+        return data.get("map").isPresent() && mapId().isEmpty();
+    }
+
+    /** Stores the issued map id. False (nothing written) when the stored value is damaged. */
+    boolean setMapId(int id) {
+        if (mapDamaged()) {
+            return false;
+        }
         data.set("map", Integer.toString(id));
+        return true;
     }
 }

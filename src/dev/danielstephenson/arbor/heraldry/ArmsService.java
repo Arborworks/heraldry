@@ -24,6 +24,8 @@ final class ArmsService {
     private final Function<UUID, DataStore> data;
     private final Supplier<MapImages> maps;
     private final DataStore owners;
+    /** A map made for a player whose owner entry or id could not be stored yet: a retry reuses it instead of making another. */
+    private final java.util.Map<UUID, Integer> pendingMaps = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * @param owners map id to the player it was made for. The game saves its map counter only with the world, so after
@@ -40,6 +42,11 @@ final class ArmsService {
     private Optional<MapImage> mapOf(UUID who, ArmsStore s) {
         return s.mapId().filter(id -> owners.get(Integer.toString(id)).filter(who.toString()::equals).isPresent())
                 .flatMap(id -> maps.get().get(id));
+    }
+
+    private Optional<MapImage> pending(UUID who) {
+        Integer id = pendingMaps.get(who);
+        return id == null ? Optional.empty() : maps.get().get(id);
     }
 
     ArmsStore store(UUID who) {
@@ -63,7 +70,8 @@ final class ArmsService {
                     + s.read().unreadable() + "); see the server log");
         }
         int redrawn = redraw(who, s, pixels);
-        return Result.ok(redrawn > 0 ? "Arms set; the issued map was redrawn." : "Arms set.");
+        return Result.ok(redrawn > 0 ? "Arms set; the issued map was redrawn."
+                : redrawn < 0 ? "Arms set; the issued map could not be redrawn (it is redrawn the next time it is issued)." : "Arms set.");
     }
 
     /** Removes the arms; the issued map is drawn empty. */
@@ -77,13 +85,17 @@ final class ArmsService {
         return Result.ok("Arms removed.");
     }
 
-    /** Redraws the player's map if one was issued and is still ours; returns 1 if it was redrawn. */
+    /** Redraws the player's map if one was issued and is still ours; returns 1 if it was redrawn, 0 if there is none, -1 if the redraw failed. */
     private int redraw(UUID who, ArmsStore s, int[] pixels) {
         Optional<MapImage> image = mapOf(who, s);
         if (image.isEmpty()) {
             return 0;   // the world no longer has it; the next issue makes a new one
         }
-        image.get().setPixels(pixels);
+        try {
+            image.get().setPixels(pixels);
+        } catch (RuntimeException e) {
+            return -1;   // the arms are stored; only the picture could not be redrawn
+        }
         return 1;
     }
 
@@ -97,13 +109,23 @@ final class ArmsService {
         if (state.none()) {
             return Result.no(target.name() + " has no arms yet");
         }
+        if (s.mapDamaged()) {
+            return Result.no("the stored map id of this player cannot be read, so it is left as it is; see the server log");
+        }
         MapImage image = mapOf(target.uuid(), s).orElse(null);
-        if (image == null) {
-            image = maps.get().create(state.pixels());
-            owners.set(Integer.toString(image.id()), target.uuid().toString());
-            s.setMapId(image.id());
-        } else {
+        try {
+            if (image == null) {
+                image = pending(target.uuid()).orElseGet(() -> maps.get().create(state.pixels()));
+                pendingMaps.put(target.uuid(), image.id());   // kept until the owner entry and map id are stored: a retry reuses this map
+                owners.set(Integer.toString(image.id()), target.uuid().toString());
+                if (!s.setMapId(image.id())) {
+                    return Result.no("the stored map id of this player cannot be read, so it is left as it is; see the server log");
+                }
+                pendingMaps.remove(target.uuid());
+            }
             image.setPixels(state.pixels());
+        } catch (RuntimeException e) {
+            return Result.no("the map could not be made or drawn (" + e.getMessage() + "); see the server log");
         }
         String name = "Arms of " + Text.clean(target.name(), 16);
         return image.give(target, name, List.of(LORE_1, LORE_2))

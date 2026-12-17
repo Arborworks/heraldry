@@ -31,7 +31,7 @@ public final class HeraldryTest {
         }
     }
 
-    static final class Mem implements DataStore {
+    static class Mem implements DataStore {
         final Map<String, String> m = new HashMap<>();
         @Override public Optional<String> get(String key) { return Optional.ofNullable(m.get(key)); }
         @Override public void set(String key, String value) { m.put(key, value); }
@@ -44,6 +44,7 @@ public final class HeraldryTest {
         final Set<Integer> foreign = new TreeSet<>();
         int next = 100;
         int redraws;
+        boolean failDraw;
         @Override public MapImage create(int[] argb) {
             int id = next++;
             pictures.put(id, argb.clone());
@@ -55,7 +56,7 @@ public final class HeraldryTest {
         MapImage image(int id) {
             return new MapImage() {
                 @Override public int id() { return id; }
-                @Override public void setPixels(int[] argb) { pictures.put(id, argb.clone()); redraws++; }
+                @Override public void setPixels(int[] argb) { if (failDraw) throw new IllegalStateException("draw failed"); pictures.put(id, argb.clone()); redraws++; }
                 @Override public boolean give(Player player, String name, List<String> lore) {
                     given.add(id + "|" + name + "|" + String.join("/", lore));
                     return true;
@@ -302,6 +303,36 @@ public final class HeraldryTest {
         bad.set("arms", arms.encode());
         bad.set("v", "2");
         check(!svc.setSimple(id, arms).ok() && "2".equals(bad.get("v").orElse("")), "a newer version is not overwritten");
+        // gap 1: a damaged map value is never overwritten
+        UUID cy = UUID.randomUUID();
+        Player cyP = player(cy, "Cy");
+        svc.setSimple(cy, arms);
+        data.get(cy).set("map", "not-a-number");
+        int mapsBefore = maps.pictures.size();
+        check(!svc.issue(cyP).ok() && "not-a-number".equals(data.get(cy).get("map").orElse("")) && maps.pictures.size() == mapsBefore,
+                "a damaged map value is kept and no map is made");
+        check(!svc.store(cy).setMapId(7) && "not-a-number".equals(data.get(cy).get("map").orElse("")), "setMapId refuses a damaged value");
+        // gap 2: a failing redraw is reported, not thrown, and the arms stay stored
+        UUID di = UUID.randomUUID();
+        Player diP = player(di, "Di");
+        svc.setSimple(di, arms);
+        check(svc.issue(diP).ok(), "map for Di");
+        maps.failDraw = true;
+        ArmsService.Result r = svc.setSimple(di, new Arms(Division.FESS, Tincture.GULES, Tincture.OR, Charge.NONE, Tincture.OR));
+        check(r.ok() && r.message().contains("could not be redrawn"), "a failed redraw is reported: " + r.message());
+        check(!svc.issue(diP).ok(), "a failed draw on issue is a refusal, not an exception");
+        maps.failDraw = false;
+        // gap 3: when the owner entry cannot be stored, the retry reuses the map that was made
+        UUID ed = UUID.randomUUID();
+        Player edP = player(ed, "Ed");
+        svc.setSimple(ed, arms);
+        Mem flaky = new Mem() { boolean broken = true; @Override public void set(String k, String v) { if (broken) { broken = false; throw new IllegalStateException("disk"); } super.set(k, v); } };
+        FakeMaps maps2 = new FakeMaps();
+        Map<UUID, Mem> data2 = new HashMap<>();
+        ArmsService svc2 = new ArmsService(u -> data2.computeIfAbsent(u, k -> new Mem()), flaky, () -> maps2);
+        svc2.setSimple(ed, arms);
+        check(!svc2.issue(edP).ok() && maps2.pictures.size() == 1, "a failed owner entry refuses once");
+        check(svc2.issue(edP).ok() && maps2.pictures.size() == 1, "the retry reuses the map instead of wasting another");
         check(Text.clean("A\u0000b§c\n", 16).equals("Abc"), "text is cleaned");
     }
 }
